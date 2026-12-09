@@ -22,9 +22,6 @@ sd_subj   <- 22                 # SD tarp dalyvių (Woods ir kt., 2015, 2 lentel
 sd_period <- 5                  # periodo (dienos) SD (prielaida)
 vcomp <- c(sd_subj^2, sd_period^2)
 
-k <- 3                          # pagrindiniai palyginimai: 3 gėrimai prieš placebą
-alpha_k <- alpha / k            # Bonferroni pataisa (0,0167)
-
 # laukiami vidurkių skirtumai pavyzdys
 mu <- c(placebas = 0, RedBull32 = -4, Ghost42 = -7, Celsius56 = -10)
 ```
@@ -75,6 +72,57 @@ data.frame(sigma_ms = sigma_v,
            galia = round(sapply(sigma_v, function(s) sens(mu, s)), 3))
 ```
 
+
+# Duomenų generavimas
+
+```{r}
+set.seed(2026)
+n_dal   <- 48 # dalyviu skaicius
+n_trials <- 10 # bandymu skaicius
+mu0     <- 273 # bendras vidurkis, ms. Paprasta reakcija į spalvos pasikeitimą jauniems žmonėms būna apie 250-290 ms.
+sd_dal  <- 22 # kiek zmones tarpusavyje skyriasi   
+sd_day <- 8 # kiek tas pats zmogus svyruioja tarp dienu
+is_sd <- 40 # kiek svyruoja atskiri paspaudimai vienos sesijos metu
+gerimai <- c("Placebas","RedBull","Ghost","Celsius")
+efektas <- c(0, -10, -12, -14)
+# ^ pagal galios skaiciavima
+dienos  <- c(0, -3, -5, -6) # Mokymosi efektas: kiekvieną kitą dieną šiek tiek greičiau, bet vis mažiau
+sekos   <- rbind(c(1,2,4,3), c(2,3,1,4), c(3,4,2,1), c(4,1,3,2)) # Williamso kvadratas
+
+# dalyviu lentele
+dal <- data.frame(
+  id = 1:n_dal,
+  seka = sample(rep(1:4, n_dal/4)), # atsitiktinis priskyrimas sekai
+  u = rnorm(n_dal, 0, sd_dal), # dalyvio efektas
+  # Kovariantės, kurios nesikeičia tarp dienų:
+  kof_vart = rbinom(n_dal, 1, 0.5),  # įprastai vartoja kofeiną
+  svoris = round(rnorm(n_dal, 70, 12))
+)
+
+# kaikurie vartojantys kofeina, yra stipriai priklausomi
+priklaus <- dal$kof_vart == 1 & rbinom(n_dal, 1, 0.4) == 1
+
+# Sesijų ir paspaudimų generavimas
+d <- do.call(rbind, lapply(1:n_dal, function(i) {
+  do.call(rbind, lapply(1:4, function(j) {
+    g <- sekos[dal$seka[i], j] # Kurį gėrimą dalyvis i gauna dieną j
+    miegas <- round(rnorm(1, 7, 1), 1)
+    ef <- efektas[g] * ifelse(priklaus[i], 0.8, 1)   # Gėrimo efektas. Tiems, kas daug vartoja kofeino, jis susilpnintas iki 80%. Pagrįsta James ir Rogers (2005) hipoteze, tikslaus dydžio literatūroje nėra.
+    m  <- mu0 + dal$u[i] + dienos[j] + ef - 4*(miegas - 7) + rnorm(1, 0, sd_day) # sesijos tikrasis vidurkis
+    rt <- round(m + rnorm(n_trials, 0, is_sd)) # 10 paspaudimų aplink sesijos vidurkį, kiekvienas su savo triukšmu (SD 40
+    data.frame(id = i, seka = dal$seka[i], diena = j, gerimas = gerimai[g],
+               miegas, kof_vart = dal$kof_vart[i], svoris = dal$svoris[i],
+               bandymas = 1:n_trials, rt)
+  }))
+}))
+d$rt <- pmax(d$rt, 120)   # kad nebūtų nerealių reikšmių
+
+# atsakas: mediana per sesiją
+library(dplyr)
+# Sugrupuojame paspaudimus pagal sesiją ir paimame 10 bandymų median
+ats <- d |> group_by(id, seka, diena, gerimas, miegas, kof_vart, svoris) |>
+  summarise(rt_med = median(rt), .groups = "drop")
+```
 
 
 
