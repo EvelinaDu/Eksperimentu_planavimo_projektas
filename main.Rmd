@@ -1,5 +1,89 @@
 ---
 title: "main"
-output: html_document
+output:
+  pdf_document: default
+  html_document: default
 ---
+
+# Imties dydžio nustatymas
+
+```{r}
+#alpha <- 0.05
+#delta      # praktiškai svarbus skirtumas
+#sigma_e    # dalyvio nuokrypis
+```
+
+Kiekvienas dalyvis išbando visas sąlygas, todėl pagrindiniai palyginimai yra poriniai: kiekviena kofeino dozė prieš placebą.
+
+```{r}
+power.t.test(delta = 10, sd = 15 * sqrt(2), sig.level = 0.025, power = 0.80, type = "paired")
+```
+Pagal testą gauname 46 dalybius, tačiau pagal Williamso lotynų kvadratą dalyvių skaičius turi dalintis iš 4 (placebas, vanduo ir 2 energetiniai), todėl paimame 48 dalyvius.
+
+Tai bendras stebėjimų skaičius 48 * 4 = 192
+
+Galia:
+
+```{r}
+power.t.test(n = 48, delta = 10, sd = 15 * sqrt(2), sig.level = 0.025, type = "paired")$power
+```
+
+Praktiškai svarbaus skirtumo įtaką (deltos):
+
+```{r}
+delta <- c(7, 10, 14)
+power <- sapply(delta, function(d) power.t.test(n = 48, delta = d, sd = 15 * sqrt(2),
+                                                sig.level = 0.025, type = "paired")$power)
+data.frame(delta, power = power)
+```
+
+Dalyvio nuokrypio įtaka:
+
+```{r}
+sigma <- c(10, 15, 20)
+n <- sapply(sigma, function(s) power.t.test(delta = 10, sd = s * sqrt(2), sig.level = 0.025, 
+                                            power = 0.80, type = "paired")$n)
+data.frame(sigma, n = ceiling(n))
+```
+
+
+F testas (ar bent du iš 4 gėrimų turi skirtingus vidurkius)
+
+```{r}
+sigma <- 15
+mu <- c(placebas = 0, vanduo = 0, E1 = -10, E2 = -14)   # pavyzdys, įrašykite savo laukiamus vidurkius
+
+galia_F <- function(n, alpha = 0.05) {
+  df2 <- 3*n - 6                                   # Williamso kvadratas, 4 gėrimai
+  lambda <- n * sum((mu - mean(mu))^2) / sigma^2
+  pf(qf(alpha, 3, df2, lower.tail = FALSE), 3, df2, ncp = lambda, lower.tail = FALSE)
+}
+n <- seq(8, 80, by = 4)
+data.frame(n, N = 4*n, galia_F = round(sapply(n, galia_F), 3))
+```
+
+
+```{r}
+library(pwr4exp)
+designCOD(treatments = 4, squares = 2, template = TRUE)
+```
+
+
+```{r}
+library(pwr4exp)
+for (k in 2:20) {                       # k kvadratų, dalyvių 4*k
+  d <- designCOD(treatments = 4, squares = k,
+                 means = c(0, 0, -10, -14),
+                 vcomp = c(900, 25),    # dalyvis, periodas
+                 sigma2 = 225)
+  cat("dalyvių:", 4*k, "\n")
+  print(pwr.anova(d))
+}
+```
+```{r}
+d <- designCOD(treatments = 4, squares = 12,       # 48 dalyviai
+               means = c(0, 0, -10, -14),
+               vcomp = c(900, 25), sigma2 = 225)
+pwr.contrast(d, which = "trt", contrast = "trt.vs.ctrl", p.adj = TRUE)
+```
 
