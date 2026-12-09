@@ -18,90 +18,63 @@ sd_day    <- 8                  # svyravimas tarp dienų (prielaida)
 sigma_e   <- sqrt(is_sd^2 / n_trials + sd_day^2)   # vieno matavimo (dalyvio vidinė) SD apie 15 ms
 sigma_e
 
+sd_subj   <- 22                 # SD tarp dalyvių (Woods ir kt., 2015, 2 lentelė, 18–31 m.)
+sd_period <- 5                  # periodo (dienos) SD (prielaida)
+vcomp <- c(sd_subj^2, sd_period^2)
+
 k <- 3                          # pagrindiniai palyginimai: 3 gėrimai prieš placebą
 alpha_k <- alpha / k            # Bonferroni pataisa (0,0167)
-sd_diff <- sigma_e * sqrt(2)    # porinio testo SD: skirtumo SD = sigma_e * sqrt(2)
-```
 
-
-Kiekvienas dalyvis išbando visas sąlygas, todėl pagrindiniai palyginimai yra poriniai: kiekviena kofeino dozė prieš placebą.
-
-```{r}
-rez <- power.t.test(delta = delta, sd = sd_diff, sig.level = alpha_k,  power = power, type = "paired")
-rez
-```
-Pagal testą gauname 50 dalybius, tačiau pagal Williamso lotynų kvadratą dalyvių skaičius turi dalintis iš 4 (placebas ir 3 energetiniai), todėl paimame 52 dalyvius.
-
-Tai bendras stebėjimų (mtavimų) skaičius: 52 * 4 (gėrimai) = 208
-
-```{r}
-n <- 4 * ceiling(rez$n / 4)
-c(dalyviai = n, stebejimai = 4 * n)
-```
-Galia:
-
-```{r}
-power.t.test(n = n, delta = delta, sd = sd_diff, sig.level = alpha_k, type = "paired")$power
-```
-
-
-Praktiškai svarbaus skirtumo jautrumo analizė:
-
-```{r}
-delta_v <- c(5, 7, 10, 14)
-galia_d <- sapply(delta_v, function(d) power.t.test(n = n, delta = d, sd = sd_diff,
-                                                    sig.level = alpha_k, type = "paired")$power)
-data.frame(delta_ms = delta_v, galia = round(galia_d, 3))
-```
-
-Dalyvio nuokrypio įtaka:
-
-```{r}
-sigma_v <- c(10, 15, 20)
-n_s <- sapply(sigma_v, function(s) power.t.test(delta = delta, sd = s*sqrt(2),
-                                                sig.level = alpha_k, power = power, type = "paired")$n)
-data.frame(sigma_ms = sigma_v, dalyviu = 4 * ceiling(n_s / 4))
-```
-
-Tai jeigu imam 52 dalyvius, dėl atsargumo, kad kažkas iškris, reikėtų imti 56 arba 58.
-
-
-Bendras F testas (ar bent du gėrimai skiriasi)
-
-```{r}
-# laukiami vidurkių skirtumai pavyzdys (atnaujinti pagal literatūrą)
+# laukiami vidurkių skirtumai pavyzdys
 mu <- c(placebas = 0, RedBull32 = -4, Ghost42 = -7, Celsius56 = -10)
-
-galia_F <- function(n, alpha = 0.05) {
-  # su Williamso kvadrato laisvės laipsniais df2 = 3n - 6 (4n stebėjimų atėmus dalyvius, dienas, gėrimus ir vidurkį).
-  df2 <- 3 * n - 6 
-  lambda <- n * sum((mu - mean(mu))^2) / sigma_e^2
-  pf(qf(alpha, 3, df2, lower.tail = FALSE), 3, df2, ncp = lambda, lower.tail = FALSE)
-}
-nn <- seq(8, 80, by = 4)
-data.frame(dalyviai = nn, stebejimai = 4 * nn, galia_F = round(sapply(nn, galia_F), 3))
 ```
-
 
 Pagal lotynų kvadrato planą:
 
 ```{r}
 library(pwr4exp)
-for (k in 2:30) {
-  d <- designCOD(treatments = 4, squares = k, means = mu,
-                 vcomp = c(900, 25), sigma2 = sigma_e^2)
-  g <- pwr.contrast(d, which = "trt", contrast = "trt.vs.ctrl", p.adj = TRUE)
-  cat("dalyvių:", 4*k, " galia:", round(g$power, 3), "\n")
-  if (all(g$power >= 0.80)) break
-}
-```
-```{r}
-d <- designCOD(treatments = 4, squares = n / 4,     # 13 kvadratų = 52 dalyviai
-               means = mu,                          # tvarka: placebas, RB, Ghost, Celsius
-               vcomp = c(900, 25),                  # dalyvio SD 30 ms, periodo SD 5 ms
-               sigma2 = sigma_e^2)
 
-pwr.anova(d)                                                            # bendras F
-pwr.contrast(d, which = "trt", contrast = "trt.vs.ctrl", p.adj = TRUE)  # kiekvienas gėrimas prieš placebą
+# sq = Williamso kvadratų skaičius, dalyvių = 4 * sq
+for (sq in 2:30) {
+  d <- designCOD(treatments = 4, squares = sq, means = mu,
+                 vcomp = vcomp, sigma2 = sigma_e^2)
+  g <- pwr.contrast(d, which = "trt", contrast = "trt.vs.ctrl", p.adj = TRUE)
+  cat("dalyvių:", 4*sq, " galia:", round(g$power, 3), "\n")
+  if (g$power[3] >= power) break   # sustoja, kai Celsius (delta = 10 ms) pasiekia 0,80
+}
+
+n <- 4 * sq
+c(dalyviai = n, stebejimai = 4 * n)
 ```
+
+Galia su rastu dalyvių skaičiumi:
+
+```{r}
+d <- designCOD(treatments = 4, squares = n / 4, means = mu,
+               vcomp = vcomp, sigma2 = sigma_e^2)
+pwr.anova(d)                                                             # bendras F
+pwr.contrast(d, which = "trt", contrast = "trt.vs.ctrl", p.adj = TRUE)   # kiekvienas gėrimas prieš placebą
+```
+
+Jautrumo analizė:
+
+```{r}
+sens <- function(means, s) {
+  d <- designCOD(treatments = 4, squares = n/4, means = means,
+                 vcomp = vcomp, sigma2 = s^2)
+  pwr.contrast(d, which = "trt", contrast = "trt.vs.ctrl", p.adj = TRUE)$power[3]
+}
+
+# Galia pagal skirtumą delta (Celsius prieš placebą)
+delta_v <- c(5, 7, 10, 14)
+data.frame(delta_ms = delta_v,
+           galia = round(sapply(delta_v, function(dl) sens(c(0, -4, -7, -dl), sigma_e)), 3))
+# Galia pagal sigma_e
+sigma_v <- c(10, 15, 20)
+data.frame(sigma_ms = sigma_v,
+           galia = round(sapply(sigma_v, function(s) sens(mu, s)), 3))
+```
+
+
+
 
