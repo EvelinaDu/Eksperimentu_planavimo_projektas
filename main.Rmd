@@ -25,7 +25,7 @@ mu <- c(273, 263, 263, 263)      # placebas 273 ms; efektas 10 ms
 sd_bandymo <- 40                 # vieno paspaudimo SD to paties žmogaus
 bandymai <- 20                   # bandymų per sesiją
 sigma <- sd_bandymo / sqrt(bandymai) * sqrt(pi / 2)
-siekiama_galia <- 0.80
+siekiama_galia <- 0.90
 sd_dalyvis  <- 19.5              # SD tarp dalyvių, 18–24 m.
 var_dalyvis <- sd_dalyvis^2      # dispersija tarp dalyvių
 
@@ -97,8 +97,8 @@ lent_N <- sapply(sigmos, function(sg) sapply(efektai, function(e) N_min(e, sg)))
 dimnames(lent_N) <- list(efektas = efektai, sigma = sigmos)
 lent_N
 
-# 2 lentelė: galia su suplanuotais 20 dalyvių (5 kvadratai)
-lent_galia <- sapply(sigmos, function(sg) sapply(efektai, function(e) round(galia_jautr(5, e, sg), 2)))
+# 2 lentelė: galia su F testui rastu dalyvių skaičiumi
+lent_galia <- sapply(sigmos, function(sg) sapply(efektai, function(e) round(galia_jautr(s, e, sg), 2)))
 dimnames(lent_galia) <- list(efektas = efektai, sigma = sigmos)
 lent_galia
 ```
@@ -142,8 +142,8 @@ galia_jautr_trt <- function(s, efektas, sigma) {
                contrast = "trt.vs.ctrl", p.adj = TRUE)$power[1]
 }
 
-# 3 lentelė: t testų galia su 28 dalyviais (7 kvadratai)
-lent_galia_trt <- sapply(sigmos, function(sg) sapply(efektai, function(e) round(galia_jautr_trt(7, e, sg), 2)))
+# 3 lentelė: t testų galia su kontrastams rastu dalyvių skaičiumi
+lent_galia_trt <- sapply(sigmos, function(sg) sapply(efektai, function(e) round(galia_jautr_trt(s_trt, e, sg), 2)))
 dimnames(lent_galia_trt) <- list(efektas = efektai, sigma = sigmos)
 lent_galia_trt
 ```
@@ -161,11 +161,11 @@ cat("Kiekvienam palyginimui:", N_trt, "dalyvių\n")
 
 ```{r}
 set.seed(2026)
-n_dal    <- 28   # dalyviu skaicius
+n_dal    <- N_trt# dalyviu skaicius
 n_trials <- 20   # bandymu skaicius
 mu0      <- 273  # bendras vidurkis, ms
 sd_dal   <- 19.5 # kiek zmones tarpusavyje skiriasi
-sd_day   <- 8    # kiek tas pats zmogus svyruoja tarp dienu
+sd_day   <- 7.1  # kiek tas pats zmogus svyruoja tarp dienu
 is_sd    <- 40   # kiek svyruoja atskiri paspaudimai vienos sesijos metu
 gerimai  <- c("Placebas","RedBull","Ghost","Celsius")
 efektas  <- c(0, -10, -10, -10) # pagal galios skaiciavima
@@ -447,3 +447,47 @@ em <- emmeans(m, ~ gerimas)
 # tiesinis trendas pagal kofeiną (32, 42, 56 mg) tik tarp energetinių gėrimų
 contrast(em, list(trendas = c(0, -14, -4, 18)), infer = TRUE) # Skaičiai yra kofeino kiekis minus vidurkis
 ```
+
+
+```{r}
+library(lmerTest); library(emmeans)
+
+sim_duom <- function(n_dal = 28) {
+  dal <- data.frame(id = 1:n_dal,
+                    seka = sample(rep(1:4, n_dal / 4)),
+                    u = rnorm(n_dal, 0, sd_dal),
+                    kof_vart = rbinom(n_dal, 1, 0.8),
+                    svoris = round(rnorm(n_dal, 75, 12)))
+  priklaus <- dal$kof_vart == 1 & rbinom(n_dal, 1, 0.09) == 1
+  d <- do.call(rbind, lapply(1:n_dal, function(i) {
+    do.call(rbind, lapply(1:4, function(j) {
+      g <- sekos[dal$seka[i], j]
+      miegas <- round(rnorm(1, 7, 1), 1)
+      ef <- efektas[g] * ifelse(priklaus[i], 0.8, 1)
+      m  <- mu0 + dal$u[i] + ef - 4 * (miegas - 7) + rnorm(1, 0, sd_day)
+      data.frame(id = i, diena = j, gerimas = gerimai[g], miegas,
+                 kof_vart = dal$kof_vart[i], svoris = dal$svoris[i],
+                 rt_med = median(round(m + rnorm(n_trials, 0, is_sd))))
+    }))
+  }))
+  d$gerimas  <- factor(d$gerimas, levels = gerimai)
+  d$diena    <- factor(d$diena)
+  d$kof_vart <- factor(d$kof_vart)
+  d
+}
+
+set.seed(1)
+sim <- t(replicate(300, {
+  dt <- sim_duom(n_dal)
+  mm <- lmer(rt_med ~ gerimas + diena + miegas + kof_vart + svoris + (1 | id), data = dt)
+  em_s <- emmeans(mm, ~ gerimas)
+  p_trt <- summary(contrast(em_s, "trt.vs.ctrl", adjust = "bonferroni"))$p.value
+  p_tr  <- summary(contrast(em_s, list(tr = c(0, -34, -4, 38))))$p.value
+  c(fixef(mm)[2:4], p_RB = p_trt[1], p_GE = p_trt[2], p_C = p_trt[3], p_trendas = p_tr)
+}))
+
+colMeans(sim[, 1:3])               # vidutiniai efektai: turėtų būti ~ -10
+colMeans(sim[, 4:6] < 0.05)        # galia kiekvienam palyginimui (~0,6 su sd_day = 8)
+mean(sim[, "p_trendas"] < 0.05)    # tendencija reikšminga: ~0,05 (I rūšies klaida)
+```
+
