@@ -422,8 +422,26 @@ car::vif(m)
 # Rezultatai
 
 ```{r}
+summary(m)$coefficients
+confint(m, method = "Wald")
+VarCorr(m)
+```
+
+
+```{r}
 anova(m)
 ```
+
+```{r}
+library(emmeans)
+em <- emmeans(m, ~ gerimas)
+em
+tuk <- pairs(em, adjust = "tukey")
+summary(tuk, infer = TRUE)
+```
+
+
+
 
 ```{r}
 ef <- summary(m)$coefficients[2:4, ]  # RedBull, Ghost, Celsius prieš placebą
