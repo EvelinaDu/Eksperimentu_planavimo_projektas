@@ -5,6 +5,15 @@ output:
   html_document: default
 ---
 
+```{r}
+library(dplyr)
+library(ggplot2)
+library(lme4)
+library(lmerTest) 
+library(patchwork)
+```
+
+
 # Imties dydžio nustatymas
 
 ## Galia skaičiuojama necentriniu F skirstiniu
@@ -156,52 +165,202 @@ cat("Kiekvienam palyginimui:", N_trt, "dalyvių\n")
 
 ```{r}
 set.seed(2026)
-n_dal   <- 48 # dalyviu skaicius
-n_trials <- 10 # bandymu skaicius
-mu0     <- 273 # bendras vidurkis, ms. Paprasta reakcija į spalvos pasikeitimą jauniems žmonėms būna apie 250-290 ms.
-sd_dal  <- 22 # kiek zmones tarpusavyje skyriasi   
-sd_day <- 8 # kiek tas pats zmogus svyruioja tarp dienu
-is_sd <- 40 # kiek svyruoja atskiri paspaudimai vienos sesijos metu
-gerimai <- c("Placebas","RedBull","Ghost","Celsius")
-efektas <- c(0, -10, -12, -14)
-# ^ pagal galios skaiciavima
-dienos  <- c(0, -3, -5, -6) # Mokymosi efektas: kiekvieną kitą dieną šiek tiek greičiau, bet vis mažiau
-sekos   <- rbind(c(1,2,4,3), c(2,3,1,4), c(3,4,2,1), c(4,1,3,2)) # Williamso kvadratas
+n_dal    <- 28   # dalyviu skaicius
+n_trials <- 20   # bandymu skaicius
+mu0      <- 273  # bendras vidurkis, ms
+sd_dal   <- 19.5 # kiek zmones tarpusavyje skiriasi
+sd_day   <- 8    # kiek tas pats zmogus svyruoja tarp dienu
+is_sd    <- 40   # kiek svyruoja atskiri paspaudimai vienos sesijos metu
+gerimai  <- c("Placebas","RedBull","Ghost","Celsius")
+efektas  <- c(0, -10, -10, -10) # pagal galios skaiciavima
+sekos <- rbind(c(1,2,3,4), c(2,3,4,1), c(3,4,1,2), c(4,1,2,3)) # lotynų kvadratas
 
-# dalyviu lentele
 dal <- data.frame(
   id = 1:n_dal,
-  seka = sample(rep(1:4, n_dal/4)), # atsitiktinis priskyrimas sekai
-  u = rnorm(n_dal, 0, sd_dal), # dalyvio efektas
-  # Kovariantės, kurios nesikeičia tarp dienų:
-  kof_vart = rbinom(n_dal, 1, 0.5),  # įprastai vartoja kofeiną
-  svoris = round(rnorm(n_dal, 70, 12))
+  seka = sample(rep(1:4, n_dal/4)),
+  u = rnorm(n_dal, 0, sd_dal),
+  kof_vart = rbinom(n_dal, 1, 0.8),
+  svoris = round(rnorm(n_dal, 75, 12))
 )
+priklaus <- dal$kof_vart == 1 & rbinom(n_dal, 1, 0.09) == 1
 
-# kaikurie vartojantys kofeina, yra stipriai priklausomi
-priklaus <- dal$kof_vart == 1 & rbinom(n_dal, 1, 0.4) == 1
-
-# Sesijų ir paspaudimų generavimas
 d <- do.call(rbind, lapply(1:n_dal, function(i) {
   do.call(rbind, lapply(1:4, function(j) {
-    g <- sekos[dal$seka[i], j] # Kurį gėrimą dalyvis i gauna dieną j
+    g <- sekos[dal$seka[i], j]
     miegas <- round(rnorm(1, 7, 1), 1)
-    ef <- efektas[g] * ifelse(priklaus[i], 0.8, 1)   # Gėrimo efektas. Tiems, kas daug vartoja kofeino, jis susilpnintas iki 80%. Pagrįsta James ir Rogers (2005) hipoteze, tikslaus dydžio literatūroje nėra.
-    m  <- mu0 + dal$u[i] + dienos[j] + ef - 4*(miegas - 7) + rnorm(1, 0, sd_day) # sesijos tikrasis vidurkis
-    rt <- round(m + rnorm(n_trials, 0, is_sd)) # 10 paspaudimų aplink sesijos vidurkį, kiekvienas su savo triukšmu (SD 40
+    ef <- efektas[g] * ifelse(priklaus[i], 0.8, 1)
+    m  <- mu0 + dal$u[i] + ef - 4*(miegas - 7) + rnorm(1, 0, sd_day) # sesijos tikrasis vidurkis
+    rt <- round(m + rnorm(n_trials, 0, is_sd)) # 20 paspaudimų
     data.frame(id = i, seka = dal$seka[i], diena = j, gerimas = gerimai[g],
                miegas, kof_vart = dal$kof_vart[i], svoris = dal$svoris[i],
                bandymas = 1:n_trials, rt)
   }))
 }))
-d$rt <- pmax(d$rt, 120)   # kad nebūtų nerealių reikšmių
 
-# atsakas: mediana per sesiją
-library(dplyr)
-# Sugrupuojame paspaudimus pagal sesiją ir paimame 10 bandymų median
-ats <- d |> group_by(id, seka, diena, gerimas, miegas, kof_vart, svoris) |>
+data <- d |> group_by(id, seka, diena, gerimas, miegas, kof_vart, svoris) |>
   summarise(rt_med = median(rt), .groups = "drop")
 ```
+
+
+# Statistinė analizė
+
+## Pradinė analizė
+
+```{r}
+library(ggplot2)
+data$gerimas  <- factor(data$gerimas, levels = gerimai)
+data$kof_vart <- factor(data$kof_vart, levels = c(0, 1), labels = c("Nevartoja", "Vartoja"))
+
+apras <- function(grupe) {
+  data |> group_by({{ grupe }}) |>
+    summarise(n = n(), vidurkis = mean(rt_med), SD = sd(rt_med),
+              mediana = median(rt_med), .groups = "drop") |>
+    mutate(across(c(vidurkis, SD, mediana), ~ round(.x, 1)))
+}
+apras(gerimas)
+apras(diena)
+apras(seka)
+
+```
+
+
+```{r}
+ggplot(data, aes(gerimas, rt_med)) +
+  geom_boxplot(fill = "grey90", outlier.shape = NA) +
+  labs(x = "Gėrimas", y = "Reakcijos laikas (ms)") + theme_minimal()
+```
+
+```{r}
+vid <- data |> group_by(gerimas) |> summarise(rt_med = mean(rt_med))
+ggplot(data, aes(gerimas, rt_med, group = id)) +
+  geom_line(alpha = 0.25, colour = "grey50") +
+  geom_line(data = vid, aes(group = 1), linewidth = 1.2) +
+  geom_point(data = vid, aes(group = 1), size = 2.5) +
+  labs(x = "Gėrimas", y = "Reakcijos laikas (ms)") + theme_minimal()
+```
+
+```{r}
+ggplot(data, aes(miegas, rt_med, colour = kof_vart)) +
+  geom_point(alpha = 0.5) +
+  labs(x = "Miego trukmė (val.)", y = "Reakcijos laikas (ms)", colour = "Kofeinas") +
+  theme_minimal()
+```
+
+## Modelis
+
+```{r}
+data$diena <- factor(data$diena)
+
+m <- lmer(rt_med ~ gerimas + diena + miegas + kof_vart + svoris + (1 | id),
+          data = data)
+```
+
+
+## Prielaidos
+
+### Normalumas
+
+```{r}
+library(ggplot2); library(patchwork); library(qqplotr)   # install.packages("qqplotr")
+liek <- data.frame(x = resid(m))
+
+h1 <- ggplot(liek, aes(x)) +
+  geom_histogram(aes(y = after_stat(density)), bins = 10,
+                 fill = "lightblue", colour = "grey40", alpha = 0.8) +
+  stat_function(fun = dnorm, args = list(mean(liek$x), sd(liek$x)),
+                colour = "#E0474C", linewidth = 0.8) +
+  labs(x = "Liekanos", y = "Tankis") + theme_bw()
+
+q1 <- ggplot(liek, aes(sample = x)) +
+  stat_qq_band(fill = "lightblue", alpha = 0.5) +
+  stat_qq_line(colour = "#E0474C", linetype = "dashed", linewidth = 0.8) +
+  stat_qq_point(size = 1) +
+  labs(x = "Teoriniai kvantiliai", y = "Empiriniai kvantiliai") + theme_bw()
+
+h1 | q1
+```
+
+### Dispersijų homogeniškumas
+
+```{r}
+dd <- data.frame(liek = resid(m), prog = fitted(m), gerimas = data$gerimas)
+car::leveneTest(liek ~ gerimas, data = dd)
+
+ggplot(dd, aes(prog, liek)) +
+  geom_point(size = 1) +
+  geom_hline(yintercept = 0, colour = "#E0474C", linetype = "dashed", linewidth = 0.8) +
+  labs(x = "Prognozuotos reikšmės", y = "Liekanos") + theme_bw()
+
+```
+
+### Išskirtys
+
+```{r}
+isk <- data.frame(
+  nr   = 1:nrow(data),
+  cook = cooks.distance(m),
+  r    = resid(m, scaled = TRUE) 
+)
+
+max(isk$cook)
+ggplot(isk, aes(nr, cook)) +
+  geom_point(colour = "blue", alpha = 0.7) +
+  labs(x = "Eilės numeris", y = "Kuko mato atstumas") + theme_bw()
+
+n <- nrow(isk)
+isk$p_bonf <- pmin(1, 2 * pnorm(-abs(isk$r)) * n)
+isk[which.min(isk$p_bonf), ]
+sum(isk$p_bonf < 0.05)
+
+ggplot(isk, aes(nr, r)) +
+  geom_point(colour = "blue", alpha = 0.7) +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
+  geom_hline(yintercept = c(-3, 3), linetype = "dashed", colour = "grey40") +
+  labs(x = "Eilės numeris", y = "Standartizuota liekana") + theme_bw()
+```
+
+### Paklaidų nepriklausomumas
+
+```{r}
+isk$liek <- resid(m)
+
+ggplot(isk, aes(nr, liek)) +
+  geom_point(colour = "blue", alpha = 0.7) +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
+  geom_smooth(method = "loess", se = FALSE, colour = "red", linewidth = 0.8) +
+  labs(x = "Eilės numeris", y = "Liekana") + theme_bw()
+```
+
+# Rezultatai
+
+```{r}
+anova(m)
+```
+
+
+```{r}
+ef <- summary(m)$coefficients[2:4, ]  # RedBull, Ghost, Celsius prieš placebą
+pi <- confint(m, parm = rownames(ef), method = "Wald")
+rez <- data.frame(gerimas = c("Red Bull", "Ghost", "Celsius"),
+                  ivertis = ef[, "Estimate"],
+                  apatine = pi[, 1], virsutine = pi[, 2],
+                  p = ef[, "Pr(>|t|)"])
+rez
+
+ggplot(rez, aes(x = ivertis, y = gerimas)) +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey40") +
+  geom_errorbarh(aes(xmin = apatine, xmax = virsutine), height = 0.2) +
+  geom_point(size = 2.5, colour = "blue") +
+  labs(x = "Skirtumas nuo placebo (ms)", y = NULL) + theme_bw()
+```
+
+```{r}
+library(emmeans)
+em <- emmeans(m, ~ gerimas)
+# tiesinis trendas pagal kofeiną (32, 42, 56 mg) tik tarp energetinių gėrimų
+contrast(em, list(trendas = c(0, -14, -4, 18)), infer = TRUE) # Skaičiai yra kofeino kiekis minus vidurkis
+```
+
 
 
 
