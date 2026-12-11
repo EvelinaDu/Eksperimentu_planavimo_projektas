@@ -7,70 +7,149 @@ output:
 
 # Imties dydžio nustatymas
 
-```{r}
-alpha <- 0.05                   # bendras reikšmingumo lygmuo
-power <- 0.80                   # siekiama galia
-delta <- 10                     # praktiškai svarbus skirtumas (ms)
-
-is_sd     <- 40                 # to paties žmogaus SD tarp bandymų (Woods ir kt., 2015, 2 lentelė)
-n_trials  <- 10                 # bandymų skaičius sesijoje; atsakas = jų vidurkis
-sd_day    <- 8                  # svyravimas tarp dienų (prielaida)
-sigma_e   <- sqrt(is_sd^2 / n_trials + sd_day^2)   # vieno matavimo (dalyvio vidinė) SD apie 15 ms
-sigma_e
-
-sd_subj   <- 22                 # SD tarp dalyvių (Woods ir kt., 2015, 2 lentelė, 18–31 m.)
-sd_period <- 5                  # periodo (dienos) SD (prielaida)
-vcomp <- c(sd_subj^2, sd_period^2)
-
-# laukiami vidurkių skirtumai pavyzdys
-mu <- c(placebas = 0, RedBull32 = -4, Ghost42 = -7, Celsius56 = -10)
-```
-
-Pagal lotynų kvadrato planą:
+## Galia skaičiuojama necentriniu F skirstiniu
 
 ```{r}
 library(pwr4exp)
 
-# sq = Williamso kvadratų skaičius, dalyvių = 4 * sq
-for (sq in 2:30) {
-  d <- designCOD(treatments = 4, squares = sq, means = mu,
-                 vcomp = vcomp, sigma2 = sigma_e^2)
-  g <- pwr.contrast(d, which = "trt", contrast = "trt.vs.ctrl", p.adj = TRUE)
-  cat("dalyvių:", 4*sq, " galia:", round(g$power, 3), "\n")
-  if (g$power[3] >= power) break   # sustoja, kai Celsius (delta = 10 ms) pasiekia 0,80
+mg <- c(0, 32, 42, 56)           # kofeinas miligramais
+mu <- c(273, 263, 263, 263)      # placebas 273 ms; efektas 10 ms
+sd_bandymo <- 40                 # vieno paspaudimo SD to paties žmogaus
+bandymai <- 20                   # bandymų per sesiją
+sigma <- sd_bandymo / sqrt(bandymai) * sqrt(pi / 2)
+siekiama_galia <- 0.80
+sd_dalyvis  <- 19.5              # SD tarp dalyvių, 18–24 m.
+var_dalyvis <- sd_dalyvis^2      # dispersija tarp dalyvių
+
+# Lotynų kvadratas
+# eilutės – sekos Z1–Z4, stulpeliai – dienos D1–D4
+# 1 = Placebas, 2 = RedBull, 3 = Ghost, 4 = Celsius
+gerimai <- c("Placebas", "RedBull", "Ghost", "Celsius")
+kvadratas <- matrix(c(1, 2, 3, 4,
+                      2, 3, 4, 1,
+                      3, 4, 1, 2,
+                      4, 1, 2, 3), nrow = 4, byrow = TRUE)
+
+# Plano duomenys: 4 * s dalyvių, kiekvienas dalyvauja 4 dienas
+# dalyviai po lygiai paskirstomi 4 sekoms
+plano_duomenys <- function(s) {
+  df <- expand.grid(diena = factor(1:4), dalyvis = factor(1:(4 * s)))
+  seka <- (as.integer(df$dalyvis) - 1) %% 4 + 1
+  df$gerimas <- factor(kvadratas[cbind(seka, as.integer(df$diena))],
+                       levels = 1:4, labels = gerimai)
+  df
 }
 
-n <- 4 * sq
-c(dalyviai = n, stebejimai = 4 * n)
-```
-
-Galia su rastu dalyvių skaičiumi:
-
-```{r}
-d <- designCOD(treatments = 4, squares = n / 4, means = mu,
-               vcomp = vcomp, sigma2 = sigma_e^2)
-pwr.anova(d)                                                             # bendras F
-pwr.contrast(d, which = "trt", contrast = "trt.vs.ctrl", p.adj = TRUE)   # kiekvienas gėrimas prieš placebą
-```
-
-Jautrumo analizė:
-
-```{r}
-sens <- function(means, s) {
-  d <- designCOD(treatments = 4, squares = n/4, means = means,
-                 vcomp = vcomp, sigma2 = s^2)
-  pwr.contrast(d, which = "trt", contrast = "trt.vs.ctrl", p.adj = TRUE)$power[3]
+# Modelis: Y = gėrimas (fiksuotas) + diena (fiksuota) + dalyvis (atsitiktinis) + paklaida
+planas <- function(s, mu_ = mu, sigma_ = sigma) {
+  mkdesign(
+    formula = ~ gerimas + diena + (1 | dalyvis),
+    data    = plano_duomenys(s),
+    beta    = c(mu_[1], mu_[2:4] - mu_[1], 0, 0, 0),  # placebas; 3 gėrimų skirtumai; 3 dienų skirtumai
+    vcomp   = var_dalyvis,
+    sigma2  = sigma_^2
+  )
 }
 
-# Galia pagal skirtumą delta (Celsius prieš placebą)
-delta_v <- c(5, 7, 10, 14)
-data.frame(delta_ms = delta_v,
-           galia = round(sapply(delta_v, function(dl) sens(c(0, -4, -7, -dl), sigma_e)), 3))
-# Galia pagal sigma_e
-sigma_v <- c(10, 15, 20)
-data.frame(sigma_ms = sigma_v,
-           galia = round(sapply(sigma_v, function(s) sens(mu, s)), 3))
+# F testo galia su s kvadratų
+galia_lsd <- function(s) {
+  pwr.anova(planas(s))["gerimas", "power"]
+}
+
+# Ieškome mažiausio s, kai galia >= 0,80
+s <- 1
+repeat {
+  g <- galia_lsd(s)
+  if (g >= siekiama_galia) break
+  s <- s + 1
+}
+cat("Kvadratų:", s, " Dalyvių:", 4 * s, " Galia:", round(g, 3), "\n")
 ```
+
+Jautrumo analizė pagal sigmą ir efektą:
+
+```{r}
+# Galia, kai s kvadratų (N = 4 * s), efektas ir sigma
+galia_jautr <- function(s, efektas, sigma) {
+  mu_j <- c(273, rep(273 - efektas, 3))      # placebas + 3 gėrimai su tuo pačiu efektu
+  pwr.anova(planas(s, mu_j, sigma))["gerimas", "power"]
+}
+
+# Mažiausias dalyvių skaičius, kai galia >= 0,80
+N_min <- function(efektas, sigma, galia = siekiama_galia) {
+  for (s in 2:60) if (galia_jautr(s, efektas, sigma) >= galia) return(4 * s)
+  NA
+}
+
+efektai <- c(6, 10, 15)       # pesimistinis, pagrindinis, optimistinis
+sigmos  <- c(9, 11, 15, 22)   # vidurkis 20 bandymų, mediana 20 bandymų, Woods 2 eksp., 5 bandymai
+
+# 1 lentelė: reikalingas dalyvių skaičius
+lent_N <- sapply(sigmos, function(sg) sapply(efektai, function(e) N_min(e, sg)))
+dimnames(lent_N) <- list(efektas = efektai, sigma = sigmos)
+lent_N
+
+# 2 lentelė: galia su suplanuotais 20 dalyvių (5 kvadratai)
+lent_galia <- sapply(sigmos, function(sg) sapply(efektai, function(e) round(galia_jautr(5, e, sg), 2)))
+dimnames(lent_galia) <- list(efektas = efektai, sigma = sigmos)
+lent_galia
+```
+
+
+## Suplanuoti palyginimai (kontrastų t testai)
+
+```{r}
+# Planas su rastu kvadratų skaičiumi s (iš pirmo bloko)
+d <- planas(s)
+
+# Kiekvienas gėrimas prieš placebą (3 t testai, Bonferroni pataisa)
+pwr.contrast(d, which = "gerimas", contrast = "trt.vs.ctrl", p.adj = TRUE)
+
+# Placebas prieš visų kofeino gėrimų vidurkį (1 t testas)
+pwr.contrast(d, which = "gerimas",
+             contrast = list(placebas_vs_kofeinas = c(-1, 1/3, 1/3, 1/3)))
+```
+
+```{r}
+# Galia palyginimams "kiekvienas gėrimas prieš placebą" su s kvadratų
+galia_trt <- function(s) {
+  pwr.contrast(planas(s), which = "gerimas",
+               contrast = "trt.vs.ctrl", p.adj = TRUE)$power[1]
+}
+
+# Ieškome mažiausio s, kai ir šių palyginimų galia >= 0,80
+s_trt <- 1
+repeat {
+  g_trt <- galia_trt(s_trt)
+  if (g_trt >= siekiama_galia) break
+  s_trt <- s_trt + 1
+}
+cat("Kiekvienam palyginimui:", 4 * s_trt, "dalyvių, galia", round(g_trt, 3), "\n")
+```
+
+```{r}
+# Galia palyginimams "kiekvienas gėrimas prieš placebą" (Bonferroni), s kvadratų
+galia_jautr_trt <- function(s, efektas, sigma) {
+  mu_j <- c(273, rep(273 - efektas, 3))
+  pwr.contrast(planas(s, mu_j, sigma), which = "gerimas",
+               contrast = "trt.vs.ctrl", p.adj = TRUE)$power[1]
+}
+
+# 3 lentelė: t testų galia su 28 dalyviais (7 kvadratai)
+lent_galia_trt <- sapply(sigmos, function(sg) sapply(efektai, function(e) round(galia_jautr_trt(7, e, sg), 2)))
+dimnames(lent_galia_trt) <- list(efektas = efektai, sigma = sigmos)
+lent_galia_trt
+```
+
+## Galutinis imties dydis
+
+```{r}
+N_F   <- 4 * s       # F testui
+N_trt <- 4 * s_trt   # kiekvienam gėrimui prieš placebą
+cat("F testui:", N_F, "dalyvių\n")
+cat("Kiekvienam palyginimui:", N_trt, "dalyvių\n")
+```
+
 
 
 # Duomenų generavimas
