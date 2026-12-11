@@ -427,10 +427,10 @@ anova(m)
 
 ```{r}
 ef <- summary(m)$coefficients[2:4, ]  # RedBull, Ghost, Celsius prieš placebą
-pi <- confint(m, parm = rownames(ef), method = "Wald")
+pi_int <- confint(m, parm = rownames(ef), method = "Wald")
 rez <- data.frame(gerimas = c("Red Bull", "Ghost", "Celsius"),
                   ivertis = ef[, "Estimate"],
-                  apatine = pi[, 1], virsutine = pi[, 2],
+                  apatine = pi_int[, 1], virsutine = pi_int[, 2],
                   p = ef[, "Pr(>|t|)"])
 rez
 
@@ -444,50 +444,18 @@ ggplot(rez, aes(x = ivertis, y = gerimas)) +
 ```{r}
 library(emmeans)
 em <- emmeans(m, ~ gerimas)
-# tiesinis trendas pagal kofeiną (32, 42, 56 mg) tik tarp energetinių gėrimų
-contrast(em, list(trendas = c(0, -14, -4, 18)), infer = TRUE) # Skaičiai yra kofeino kiekis minus vidurkis
+em
+
+# Pagrindinis palyginimas: placebas prieš visų kofeino gėrimų vidurkį
+contrast(em, list(placebas_vs_kofeinas = c(-1, 1/3, 1/3, 1/3)), infer = TRUE)
+
+# Kiekvienas gėrimas prieš placebą (Bonferroni pataisa)
+contrast(em, "trt.vs.ctrl", adjust = "bonferroni", infer = TRUE)
+
+# Tiesinė tendencija pagal kofeiną tarp energinių gėrimų (32, 42, 56 mg)
+# koeficientai = 3 × (kofeino kiekis − vidurkis 43,3): -34, -4, 38
+contrast(em, list(trendas = c(0, -34, -4, 38)), infer = TRUE)
 ```
 
 
-```{r}
-library(lmerTest); library(emmeans)
-
-sim_duom <- function(n_dal = 28) {
-  dal <- data.frame(id = 1:n_dal,
-                    seka = sample(rep(1:4, n_dal / 4)),
-                    u = rnorm(n_dal, 0, sd_dal),
-                    kof_vart = rbinom(n_dal, 1, 0.8),
-                    svoris = round(rnorm(n_dal, 75, 12)))
-  priklaus <- dal$kof_vart == 1 & rbinom(n_dal, 1, 0.09) == 1
-  d <- do.call(rbind, lapply(1:n_dal, function(i) {
-    do.call(rbind, lapply(1:4, function(j) {
-      g <- sekos[dal$seka[i], j]
-      miegas <- round(rnorm(1, 7, 1), 1)
-      ef <- efektas[g] * ifelse(priklaus[i], 0.8, 1)
-      m  <- mu0 + dal$u[i] + ef - 4 * (miegas - 7) + rnorm(1, 0, sd_day)
-      data.frame(id = i, diena = j, gerimas = gerimai[g], miegas,
-                 kof_vart = dal$kof_vart[i], svoris = dal$svoris[i],
-                 rt_med = median(round(m + rnorm(n_trials, 0, is_sd))))
-    }))
-  }))
-  d$gerimas  <- factor(d$gerimas, levels = gerimai)
-  d$diena    <- factor(d$diena)
-  d$kof_vart <- factor(d$kof_vart)
-  d
-}
-
-set.seed(1)
-sim <- t(replicate(300, {
-  dt <- sim_duom(n_dal)
-  mm <- lmer(rt_med ~ gerimas + diena + miegas + kof_vart + svoris + (1 | id), data = dt)
-  em_s <- emmeans(mm, ~ gerimas)
-  p_trt <- summary(contrast(em_s, "trt.vs.ctrl", adjust = "bonferroni"))$p.value
-  p_tr  <- summary(contrast(em_s, list(tr = c(0, -34, -4, 38))))$p.value
-  c(fixef(mm)[2:4], p_RB = p_trt[1], p_GE = p_trt[2], p_C = p_trt[3], p_trendas = p_tr)
-}))
-
-colMeans(sim[, 1:3])               # vidutiniai efektai: turėtų būti ~ -10
-colMeans(sim[, 4:6] < 0.05)        # galia kiekvienam palyginimui (~0,6 su sd_day = 8)
-mean(sim[, "p_trendas"] < 0.05)    # tendencija reikšminga: ~0,05 (I rūšies klaida)
-```
 
