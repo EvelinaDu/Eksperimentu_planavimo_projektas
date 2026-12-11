@@ -13,7 +13,6 @@ library(lmerTest)
 library(patchwork)
 ```
 
-
 # Imties dydžio nustatymas
 
 ## Galia skaičiuojama necentriniu F skirstiniu
@@ -104,7 +103,6 @@ dimnames(lent_galia) <- list(efektas = efektai, sigma = sigmos)
 lent_galia
 ```
 
-
 ## Suplanuoti palyginimai (kontrastų t testai)
 
 ```{r}
@@ -159,8 +157,6 @@ cat("F testui:", N_F, "dalyvių\n")
 cat("Kiekvienam palyginimui:", N_trt, "dalyvių\n")
 ```
 
-
-
 # Duomenų generavimas
 
 ```{r}
@@ -201,7 +197,6 @@ data <- d |> group_by(id, seka, diena, gerimas, miegas, kof_vart, svoris) |>
   summarise(rt_med = median(rt), .groups = "drop")
 ```
 
-
 # Statistinė analizė
 
 ## Pradinė analizė
@@ -222,7 +217,6 @@ apras(diena)
 apras(seka)
 
 ```
-
 
 ```{r}
 ggplot(data, aes(gerimas, rt_med)) +
@@ -255,8 +249,21 @@ m <- lmer(rt_med ~ gerimas + diena + miegas + kof_vart + svoris + (1 | id),
           data = data)
 ```
 
-
 ## Prielaidos
+
+### Isskirtys
+
+```{r}
+cook_df <- data.frame(nr = 1:nrow(data), cook = cooks.distance(m))
+
+p_cook <- ggplot(cook_df, aes(nr, cook)) +
+  geom_segment(aes(xend = nr, yend = 0), colour = "black") +
+  labs(x = "Stebėjimo numeris", y = "Kuko mato atstumas") +
+  theme_bw()
+
+p_cook
+ggsave("cook.png", p_cook, width = 5, height = 5)
+```
 
 ### Normalumas
 
@@ -277,7 +284,13 @@ q1 <- ggplot(liek, aes(sample = x)) +
   stat_qq_point(size = 1) +
   labs(x = "Teoriniai kvantiliai", y = "Empiriniai kvantiliai") + theme_bw()
 
-h1 | q1
+prielaidos1 <- h1 | q1
+prielaidos1
+ggsave("normalumas.png", plot = prielaidos1, height = 5, width=7, dpi=300)
+```
+
+```{r}
+shapiro.test(resid(m))
 ```
 
 ### Dispersijų homogeniškumas
@@ -290,7 +303,23 @@ ggplot(dd, aes(prog, liek)) +
   geom_point(size = 1) +
   geom_hline(yintercept = 0, colour = "#E0474C", linetype = "dashed", linewidth = 0.8) +
   labs(x = "Prognozuotos reikšmės", y = "Liekanos") + theme_bw()
+ggsave("homoskedastiskumas.png", width=6, height=5, dpi=300)
+```
 
+```{r}
+dd$liek_st <- resid(m, scaled = TRUE)
+
+ggplot(dd, aes(prog, liek_st)) +
+  geom_point(size = 1) +
+  geom_hline(yintercept = 0, colour = "#E0474C", linetype = "dashed", linewidth = 0.8) +
+  geom_hline(yintercept = c(-3, 3), colour = "grey40", linetype = "dotted") +
+  labs(x = "Prognozuotos reikšmės", y = "Standartizuotos liekanos") + theme_bw()
+ggsave("homoskedastiskumas_st.png", width = 6, height = 5, dpi = 300)
+```
+
+```{r}
+dd$liek_st <- resid(m, scaled = TRUE)
+car::leveneTest(liek_st ~ gerimas, data = dd)
 ```
 
 ### Išskirtys
@@ -325,10 +354,40 @@ ggplot(isk, aes(nr, r)) +
 isk$liek <- resid(m)
 
 ggplot(isk, aes(nr, liek)) +
-  geom_point(colour = "blue", alpha = 0.7) +
+  geom_point(colour = "black", alpha = 0.7) +
   geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
   geom_smooth(method = "loess", se = FALSE, colour = "red", linewidth = 0.8) +
   labs(x = "Eilės numeris", y = "Liekana") + theme_bw()
+ggsave("nepriklausoma.png", height = 5, width=6, dpi=300)
+```
+
+```{r}
+Box.test(resid(m), lag=1, type="Ljung-Box")
+```
+
+### Atsitiktinių efektų normalumas
+
+```{r}
+re <- data.frame(x = ranef(m)$id[, 1])
+
+shapiro.test(re$x)
+
+h2 <- ggplot(re, aes(x)) +
+  geom_histogram(aes(y = after_stat(density)), bins = 8,
+                 fill = "lightblue", colour = "grey40", alpha = 0.8) +
+  stat_function(fun = dnorm, args = list(mean(re$x), sd(re$x)),
+                colour = "#E0474C", linewidth = 0.8) +
+  labs(x = "Atsitiktiniai dalyvių efektai", y = "Tankis") + theme_bw()
+
+q2 <- ggplot(re, aes(sample = x)) +
+  stat_qq_band(fill = "lightblue", alpha = 0.5) +
+  stat_qq_line(colour = "#E0474C", linetype = "dashed", linewidth = 0.8) +
+  stat_qq_point(size = 1) +
+  labs(x = "Teoriniai kvantiliai", y = "Empiriniai kvantiliai") + theme_bw()
+
+p_re <- h2 | q2
+p_re
+ggsave("atsitiktiniai_efektai.png", p_re, width = 8, height = 4, dpi = 300)
 ```
 
 # Rezultatai
@@ -336,7 +395,6 @@ ggplot(isk, aes(nr, liek)) +
 ```{r}
 anova(m)
 ```
-
 
 ```{r}
 ef <- summary(m)$coefficients[2:4, ]  # RedBull, Ghost, Celsius prieš placebą
@@ -360,7 +418,3 @@ em <- emmeans(m, ~ gerimas)
 # tiesinis trendas pagal kofeiną (32, 42, 56 mg) tik tarp energetinių gėrimų
 contrast(em, list(trendas = c(0, -14, -4, 18)), infer = TRUE) # Skaičiai yra kofeino kiekis minus vidurkis
 ```
-
-
-
-
