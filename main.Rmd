@@ -390,6 +390,35 @@ p_re
 ggsave("atsitiktiniai_efektai.png", p_re, width = 8, height = 4, dpi = 300)
 ```
 
+```{r}
+shapiro.test(re$x)
+```
+
+### Adityvumas
+
+```{r}
+saveik <- data |>
+  group_by(id) |>
+  mutate(rt_c = rt_med - mean(rt_med)) |>
+  group_by(diena, gerimas) |>
+  summarise(rt = mean(rt_c), .groups = "drop")
+
+p_adit <- ggplot(saveik, aes(gerimas, rt, colour = diena, group = diena)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 2) +
+  labs(x = "Gėrimas", y = "Centruotas reakcijos laikas (ms)", colour = "Diena") +
+  theme_bw()
+
+p_adit
+ggsave("adityvumas.png", p_adit, width = 6, height = 4, dpi = 300)
+```
+
+### Multikolinearumas
+
+```{r}
+car::vif(m)
+```
+
 # Rezultatai
 
 ```{r}
